@@ -150,6 +150,15 @@ def test_prompt_produces_assistant_reply():
     )
 
 
+def test_session_action_endpoints_return_no_content():
+    client = TestClient(_make_app())
+    session_id = client.post("/api/session", json={}).json()["data"]["id"]
+    for path in ("view", "agent", "model"):
+        response = client.post(f"/api/session/{session_id}/{path}", json={})
+        assert response.status_code == 204, (path, response.status_code)
+    assert client.post("/api/location/reload", json={}).status_code == 204
+
+
 def test_inventory_endpoints_are_shape_safe():
     client = TestClient(_make_app())
     for path in (
@@ -167,3 +176,27 @@ def test_inventory_endpoints_are_shape_safe():
         response = client.get(path)
         assert response.status_code == 200, (path, response.text)
         assert isinstance(response.json(), (dict, list))
+
+
+def test_translate_emits_current_v2_message_events():
+    from types import SimpleNamespace
+
+    from jarvis.server.opencode_shim import _translate
+
+    assistant = {
+        "id": "msg_test",
+        "sessionID": "ses_test",
+        "role": "assistant",
+        "content": [{"id": "prt_test", "type": "text", "text": "hi"}],
+        "tokens": {"input": 1, "output": 1, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+    }
+    event = SimpleNamespace(
+        event_type=SimpleNamespace(value="chat_exchange_completed"),
+        data={"session_id": "ses_test", "response": "hi", "assistant_message": assistant},
+        timestamp=1.0,
+    )
+    types = {name for name, _ in _translate(event)}
+    assert "session.step.started" in types
+    assert "session.text.started" in types
+    assert "session.text.ended" in types
+    assert "session.step.ended" in types

@@ -1006,6 +1006,57 @@ def _translate(event: Any) -> List[Tuple[str, Dict[str, Any]]]:
                 }
 
     frames: List[Tuple[str, Dict[str, Any]]] = [(legacy_type, properties)]
+
+    # Current (v2.4.2) clients ignore the legacy message.* events above. They
+    # build assistant rows from session.step.* and session.text.*, so emit both.
+    if event_type == "chat_exchange_completed":
+        assistant = data.get("assistant_message")
+        if isinstance(assistant, dict):
+            message_id = str(assistant.get("id") or "")
+            model_ref = assistant.get("model") or {"providerID": "jarvis", "id": _DEFAULT_MODEL}
+            created_ms = properties["timestamp"]
+            tokens = assistant.get("tokens") or {
+                "total": 0, "input": 0, "output": 0, "reasoning": 0,
+                "cache": {"read": 0, "write": 0},
+            }
+            frames.extend(
+                [
+                    (
+                        "session.step.started",
+                        {
+                            "sessionID": session_id,
+                            "assistantMessageID": message_id,
+                            "agent": "jarvis",
+                            "model": model_ref,
+                            "started": created_ms,
+                        },
+                    ),
+                    (
+                        "session.text.started",
+                        {"sessionID": session_id, "assistantMessageID": message_id, "ordinal": 0},
+                    ),
+                    (
+                        "session.text.ended",
+                        {
+                            "sessionID": session_id,
+                            "assistantMessageID": message_id,
+                            "ordinal": 0,
+                            "text": str(data.get("response", "") or ""),
+                        },
+                    ),
+                    (
+                        "session.step.ended",
+                        {
+                            "sessionID": session_id,
+                            "assistantMessageID": message_id,
+                            "finish": "stop",
+                            "cost": 0.0,
+                            "tokens": tokens,
+                        },
+                    ),
+                ]
+            )
+
     if current_type:
         current_data = dict(properties)
         if current_type == "session.created":
